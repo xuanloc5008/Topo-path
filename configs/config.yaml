@@ -1,0 +1,102 @@
+# =============================================================
+# TopoPath – Master Configuration
+# =============================================================
+
+project:
+  name: TopoPath
+  version: "1.0.0"
+  seed: 42
+
+# ── Paths ─────────────────────────────────────────────────────
+paths:
+  acdc_raw:   "/Volumes/Transcend/ACDC-dataset/database"           # unzipped ACDC training folder
+  mnms_raw:   "'/Volumes/Transcend/M&M1'"           # unzipped M&Ms folder
+  acdc_proc:  "data/processed/acdc"
+  mnms_proc:  "data/processed/mnms"
+  checkpoints: "checkpoints"
+  logs:        "runs/logs"
+  results:     "results"
+  sam_ckpt:    "/Users/xuanloc/Documents/NCKH/ACDC/topopath/pretrained/sam-med2d_b.pth"   # download from OpenGVLab
+
+# ── Dataset ────────────────────────────────────────────────────
+dataset:
+  image_size: 256            # resize short axis to 256×256
+  num_classes: 4             # 0=BG, 1=LV, 2=MYO, 3=RV
+  clip_percentile: [1, 99]   # intensity clipping before norm
+  acdc_split:
+    train: 70
+    val:   10
+    test:  20
+  mnms_vendors_train: ["A", "B"]   # Siemens, Philips
+  mnms_vendors_test:  ["C", "D"]   # GE, Canon (OOD)
+
+# ── Foundation Models ──────────────────────────────────────────
+foundation_models:
+  architecture: "sam_med2d"  # or "vit_b_monai" as fallback
+  image_encoder_dim: 256
+  freeze_encoder: true
+  # One FM instance per structure
+  agents:
+    LV:  {class_idx: 1}
+    MYO: {class_idx: 2}
+    RV:  {class_idx: 3}
+
+# ── PEFT Heads ─────────────────────────────────────────────────
+heads:
+  evidential:
+    hidden_dim: 128
+    K: 4          # number of evidential categories
+    lambda_u: 0.1 # KL regularization weight
+  domain:
+    embedding_dim: 256      # matches FM encoder output
+    num_train_samples: 5000 # samples to estimate μ, Σ
+  topo:
+    hidden_dim: 64
+    patch_size: 32   # local patch for topo scoring
+
+# ── Gating ────────────────────────────────────────────────────
+gating:
+  vacuity_threshold: 0.7   # hard gate: if u_c > threshold, W_c = 0
+  temperature: 1.0         # softmax temperature for final prob
+
+# ── Topology Engine ────────────────────────────────────────────
+topology:
+  betti_targets:
+    LV:  {beta0: 1, beta1: 1}   # one connected cavity, one hole
+    MYO: {beta0: 1, beta1: 1}   # connected ring, one encirclement
+    RV:  {beta0: 1, beta1: 0}
+  apf:
+    k_rep: 50.0
+    k_att: 1.0
+    rho_0: 10.0    # influence radius of obstacles (pixels)
+  birrt:
+    max_iter: 5000
+    step_size: 3.0
+    goal_bias: 0.1
+    connect_radius: 5.0
+  dilation_sigma: 2.0   # gaussian dilation guided by vacuity
+
+# ── Training ──────────────────────────────────────────────────
+training:
+  epochs: 100
+  batch_size: 2
+  lr: 1.0e-4
+  weight_decay: 1.0e-5
+  scheduler: "cosine"
+  warmup_epochs: 5
+  loss_weights:
+    dice:       1.0
+    ce:         0.5
+    evidential: 0.3
+    topo:       0.5
+    contrastive: 0.2
+  grad_clip: 1.0
+  amp: true
+  save_every: 5
+  early_stopping: 15   # stop if val DSC flat for N epochs   # save checkpoint every N epochs
+
+# ── Evaluation ────────────────────────────────────────────────
+evaluation:
+  metrics: [dsc, hd95, delta_betti, wasserstein, latency, vram]
+  latency_target_s: 10.0     # per patient
+  batch_size: 1              # test-time batch (1 patient at a time)
